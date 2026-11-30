@@ -70,7 +70,7 @@ def binary_tournament(pop, P, algorithm, random_state=None, **kwargs):
             if np.isnan(S[i]):
                 # Guard against None crowding distances (e.g. first generation)
                 if cd_a is None or cd_b is None:
-                    S[i] = a if random_state.random() < 0.5 else b
+                    S[i] = a if algorithm.random_state.random() < 0.5 else b
                 else:
                     S[i] = compare(a, cd_a, b, cd_b, method='larger_is_better',
                                    return_random_if_equal=True, random_state=algorithm.random_state)
@@ -79,8 +79,9 @@ def binary_tournament(pop, P, algorithm, random_state=None, **kwargs):
     return S[:, None].astype(int, copy=False)
     
 class StructuredCrossover(Crossover):
-    def __init__(self, **kwargs):
+    def __init__(self, prob=0.9, **kwargs):
         super().__init__(2, 2, **kwargs)
+        self.p_cx = prob   # probability that a pair of parents is crossed
 
     @staticmethod
     def _build_segments(var_names: list):
@@ -119,7 +120,7 @@ class StructuredCrossover(Crossover):
                     si      = var_names.index(sas_key) if sas_key in var_names else None
                     ci      = var_names.index(cas_key) if cas_key in var_names else None
                     di      = var_names.index(das_key) if das_key in var_names else None
-                    yi1      = var_names.index(yas_key) if das_key in var_names else None
+                    yi1      = var_names.index(yas_key) if yas_key in var_names else None
                     # store as list of only existing indices
                     members = [idx for idx in [xi, si, ci, di, yi1] if idx is not None]
                     triplets.append(members)
@@ -140,17 +141,21 @@ class StructuredCrossover(Crossover):
             a, b = X[0, m], X[1, m]
             o1, o2 = a.copy(), b.copy()
 
+            if random_state.random() >= self.p_cx:   # no crossover: offspring = parents
+                Xp[0, m], Xp[1, m] = o1, o2
+                continue
+
             # ── group 1: 2-point crossover on prefix groups as atoms ──────────
-            if len(prefix_groups) > 1:
+            if len(prefix_groups) >= 1:
                 self._n_point_atomic(o1, o2, a, b, prefix_groups, n_points=2,
                                      random_state=random_state)
             #group 2
-            if len(pairs) > 1:
+            if len(pairs) >= 1:
                 self._n_point_atomic(o1, o2, a, b, pairs, n_points=len(pairs)-1,
                                      random_state=random_state)
 
             # ── group 3: 2-point crossover on xas triplets as atoms ─────────
-            if len(triplets) > 1:
+            if len(triplets) >= 1:
                 self._n_point_atomic(o1, o2, a, b, triplets, n_points=len(triplets)-1,
                                      random_state=random_state)
 
@@ -162,7 +167,12 @@ class StructuredCrossover(Crossover):
     @staticmethod
     def _n_point_atomic(o1, o2, a, b, atoms, n_points, random_state):
         n = len(atoms)
-        if n < 2:
+        if n == 0:
+            return
+        if n == 1:                                   # single unit: swap it half the time
+            if random_state.random() < 0.5:
+                for idx in atoms[0]:
+                    o1[idx], o2[idx] = b[idx], a[idx]
             return
         n_points = min(n_points, n - 1)
         cuts = sorted(
@@ -401,6 +411,8 @@ class MixedVariableDuplicateElimination(ElementwiseDuplicateElimination):
     def is_equal(self, a, b):
         a, b = a.X, b.X
         for k, v in a.items():
+            if k.startswith("_"):        # skip results stored in X (_total_opex, _umin, _EV_curve, ...)
+                continue
             if k not in b or b[k] != v:
                 return False
         return True
